@@ -85,6 +85,11 @@ public abstract class Compte implements Variable {
         historique.add(new Operation(type, montant, LocalDateTime.now(), libelle));
     }
 
+    public void chargerHistorique(List<Operation> operations) {
+        historique.clear();
+        historique.addAll(operations);
+    }
+
     @Override
     public String toString() {
         return getClass().getSimpleName() + " " + numero + " - "
