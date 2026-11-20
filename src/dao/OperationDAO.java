@@ -15,12 +15,16 @@ import java.util.List;
 public class OperationDAO {
 
     public void ajouter(Operation operation, String numeroCompte) throws SQLException {
+        try (Connection c = DatabaseConnection.getConnection()) {
+            ajouter(operation, numeroCompte, c);
+        }
+    }
+
+    public void ajouter(Operation operation, String numeroCompte, Connection c) throws SQLException {
         String sql = "INSERT INTO operation (type_operation, montant_operation, "
                 + "date_operation, libelle_operation, numero_compte) VALUES (?, ?, ?, ?, ?)";
 
-        try (Connection c = DatabaseConnection.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-
+        try (PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, operation.getType().name());
             ps.setBigDecimal(2, operation.getMontant());
             ps.setTimestamp(3, Timestamp.valueOf(operation.getDate()));

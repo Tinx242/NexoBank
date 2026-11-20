@@ -4,6 +4,7 @@ import model.Client;
 import model.Compte;
 import model.CompteCourant;
 import model.CompteEpargne;
+import model.Operation;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -85,14 +86,20 @@ public class CompteDAO {
     }
 
     public void mettreAJourSolde(Compte compte) throws SQLException {
+        try (Connection c = DatabaseConnection.getConnection()) {
+            mettreAJourSolde(compte, c);
+        }
+    }
+
+    public void mettreAJourSolde(Compte compte, Connection c) throws SQLException {
         String sql = "UPDATE compte SET solde_compte = ? WHERE numero_compte = ?";
 
-        try (Connection c = DatabaseConnection.getConnection();
-             PreparedStatement ps = c.prepareStatement(sql)) {
-
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setBigDecimal(1, compte.getSolde());
             ps.setString(2, compte.getNumero());
-            ps.executeUpdate();
+            if (ps.executeUpdate() == 0) {
+                throw new SQLException("Compte introuvable : " + compte.getNumero());
+            }
         }
     }
 
@@ -112,5 +119,25 @@ public class CompteDAO {
         }
         compte.chargerHistorique(operationDAO.trouverParCompte(numero));
         return compte;
+    }
+
+    public void sauvegarder(Compte... comptes) throws SQLException {
+        try (Connection c = DatabaseConnection.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                for (Compte compte : comptes) {
+                    mettreAJourSolde(compte, c);
+                    for (Operation o : compte.getHistorique()) {
+                        if (o.getIdOperation() == 0) {
+                            operationDAO.ajouter(o, compte.getNumero(), c);
+                        }
+                    }
+                }
+                c.commit();
+            } catch (SQLException e) {
+                c.rollback();
+                throw e;
+            }
+        }
     }
 }
