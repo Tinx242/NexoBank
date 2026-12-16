@@ -1,5 +1,7 @@
 package app;
 
+import dao.ClientDAO;
+import dao.CompteDAO;
 import exception.MontantInvalideException;
 import exception.SoldeInsuffisantException;
 import model.Client;
@@ -10,21 +12,20 @@ import model.Operation;
 import model.TypePiece;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.time.DateTimeException;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
 
 public class Main {
 
-    private static final List<Client> clients = new ArrayList<>();
-    private static final List<Compte> comptes = new ArrayList<>();
+    private static final ClientDAO clientDAO = new ClientDAO();
+    private static final CompteDAO compteDAO = new CompteDAO();
     private static final Scanner sc = new Scanner(System.in);
 
     public static void main(String[] args) {
-        chargerDonneesTest();
-
         boolean continuer = true;
         while (continuer) {
             afficherMenu();
@@ -38,12 +39,18 @@ public class Main {
                     case 5 -> retirer();
                     case 6 -> virer();
                     case 7 -> afficherHistorique();
+                    case 8 -> ajouterInterets();
                     case 0 -> continuer = false;
                     default -> System.out.println("Choix inconnu.");
                 }
             } catch (MontantInvalideException | SoldeInsuffisantException
                      | IllegalArgumentException | DateTimeException e) {
                 System.out.println("Erreur : " + e.getMessage());
+            } catch (SQLIntegrityConstraintViolationException e) {
+                System.out.println("Erreur : cette valeur existe déjà "
+                        + "(email, numéro de pièce ou numéro de compte).");
+            } catch (SQLException e) {
+                System.out.println("Erreur de base de données : " + e.getMessage());
             }
         }
         System.out.println("Merci d'avoir choisi Nexo Bank. À bientôt !");
@@ -58,18 +65,8 @@ public class Main {
         System.out.println("5. Retirer");
         System.out.println("6. Faire un virement");
         System.out.println("7. Afficher l'historique d'un compte");
+        System.out.println("8. Ajouter les intérêts (comptes épargne)");
         System.out.println("0. Quitter");
-    }
-
-    private static void chargerDonneesTest() {
-        Client marie = new Client("Dupont", "Marie", LocalDate.of(1990, 4, 12), "12 rue des Lilas",
-                "91220", "Brétigny-sur-Orge", "marie@mail.fr", "0612345678",
-                TypePiece.CNI, "190491234567");
-        clients.add(marie);
-        comptes.add(new CompteCourant("FR001", new BigDecimal("300.00"), LocalDate.now(),
-                marie, new BigDecimal("200.00")));
-        comptes.add(new CompteEpargne("FR002", new BigDecimal("1000.00"), LocalDate.now(),
-                marie, new BigDecimal("0.02")));
     }
 
     private static String lireTexte(String message) {
@@ -93,15 +90,6 @@ public class Main {
         }
     }
 
-    private static Compte trouverCompte(String numero) {
-        for (Compte c : comptes) {
-            if (c.getNumero().equalsIgnoreCase(numero)) {
-                return c;
-            }
-        }
-        throw new IllegalArgumentException("Compte introuvable : " + numero);
-    }
-
     private static TypePiece lireTypePiece() {
         while (true) {
             String saisie = lireTexte("Type de pièce (CNI, PASSEPORT ou TITRE_SEJOUR) : ").toUpperCase();
@@ -113,7 +101,15 @@ public class Main {
         }
     }
 
-    private static void creerClient() {
+    private static Compte trouverCompte(String numero) throws SQLException {
+        Compte compte = compteDAO.trouverParNumero(numero);
+        if (compte == null) {
+            throw new IllegalArgumentException("Compte introuvable : " + numero);
+        }
+        return compte;
+    }
+
+    private static void creerClient() throws SQLException {
         String nom = lireTexte("Nom : ");
         String prenom = lireTexte("Prénom : ");
         LocalDate naissance = LocalDate.parse(lireTexte("Date de naissance (AAAA-MM-JJ) : "));
@@ -130,11 +126,31 @@ public class Main {
         if (client.getAge() < 18) {
             throw new IllegalArgumentException("Le client doit être majeur");
         }
-        clients.add(client);
-        System.out.println("Client créé : " + client.getNomComplet());
+        clientDAO.ajouter(client);
+        System.out.println("Client créé : " + client.getNomComplet()
+                + " (identifiant " + client.getIdClient() + ")");
     }
 
-    private static void ouvrirCompte() {
+    private static void listerComptes() throws SQLException {
+        List<Compte> comptes = compteDAO.trouverTous();
+        if (comptes.isEmpty()) {
+            System.out.println("Aucun compte.");
+            return;
+        }
+        for (Compte c : comptes) {
+            System.out.println(c);
+        }
+    }
+
+    private static void deposer() throws SQLException, MontantInvalideException {
+        Compte c = trouverCompte(lireTexte("Numéro du compte : "));
+        c.deposer(lireMontant("Montant : "));
+        compteDAO.sauvegarder(c);
+        System.out.println("Nouveau solde : " + c.getSolde() + " EUR");
+    }
+
+    private static void ouvrirCompte() throws SQLException {
+        List<Client> clients = clientDAO.trouverTous();
         if (clients.isEmpty()) {
             System.out.println("Créez d'abord un client.");
             return;
@@ -149,10 +165,11 @@ public class Main {
         Client client = clients.get(choixClient - 1);
 
         String numero = lireTexte("Numéro du nouveau compte : ");
-        for (Compte c : comptes) {
-            if (c.getNumero().equalsIgnoreCase(numero)) {
-                throw new IllegalArgumentException("Ce numéro de compte existe déjà");
-            }
+        if (numero.isBlank() || numero.length() > 27) {
+            throw new IllegalArgumentException("Le numéro de compte doit faire entre 1 et 27 caractères");
+        }
+        if (compteDAO.trouverParNumero(numero) != null) {
+            throw new IllegalArgumentException("Ce numéro de compte existe déjà");
         }
 
         int type = lireEntier("Type de compte (1 = courant, 2 = épargne) : ");
@@ -166,44 +183,30 @@ public class Main {
         } else {
             throw new IllegalArgumentException("Type de compte inconnu");
         }
-        comptes.add(compte);
+        compteDAO.ajouter(compte);
         System.out.println("Compte ouvert : " + compte);
     }
 
-    private static void listerComptes() {
-        if (comptes.isEmpty()) {
-            System.out.println("Aucun compte.");
-            return;
-        }
-        for (Compte c : comptes) {
-            System.out.println(c);
-        }
-    }
-
-    private static void deposer() throws MontantInvalideException {
-        Compte c = trouverCompte(lireTexte("Numéro du compte : "));
-        c.deposer(lireMontant("Montant : "));
-        System.out.println("Nouveau solde : " + c.getSolde() + " EUR");
-    }
-
-    private static void retirer() throws SoldeInsuffisantException, MontantInvalideException {
+    private static void retirer() throws SQLException, SoldeInsuffisantException, MontantInvalideException {
         Compte c = trouverCompte(lireTexte("Numéro du compte : "));
         c.retirer(lireMontant("Montant : "));
+        compteDAO.sauvegarder(c);
         System.out.println("Nouveau solde : " + c.getSolde() + " EUR");
     }
 
-    private static void virer() throws SoldeInsuffisantException, MontantInvalideException {
+    private static void virer() throws SQLException, SoldeInsuffisantException, MontantInvalideException {
         Compte source = trouverCompte(lireTexte("Compte source : "));
         Compte destination = trouverCompte(lireTexte("Compte destination : "));
-        if (source == destination) {
+        if (source.getNumero().equalsIgnoreCase(destination.getNumero())) {
             throw new IllegalArgumentException("Les deux comptes doivent être différents");
         }
         source.virer(destination, lireMontant("Montant : "));
+        compteDAO.sauvegarder(source, destination);
         System.out.println("Solde de " + source.getNumero() + " : " + source.getSolde() + " EUR");
         System.out.println("Solde de " + destination.getNumero() + " : " + destination.getSolde() + " EUR");
     }
 
-    private static void afficherHistorique() {
+    private static void afficherHistorique() throws SQLException {
         Compte c = trouverCompte(lireTexte("Numéro du compte : "));
         List<Operation> historique = c.getHistorique();
         if (historique.isEmpty()) {
@@ -212,6 +215,21 @@ public class Main {
         }
         for (Operation o : historique) {
             System.out.println(o);
+        }
+    }
+
+    private static void ajouterInterets() throws SQLException {
+        boolean trouve = false;
+        for (Compte c : compteDAO.trouverTous()) {
+            if (c instanceof CompteEpargne epargne) {
+                epargne.ajouterInterets();
+                compteDAO.sauvegarder(epargne);
+                System.out.println(epargne);
+                trouve = true;
+            }
+        }
+        if (!trouve) {
+            System.out.println("Aucun compte épargne.");
         }
     }
 }
