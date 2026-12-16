@@ -108,8 +108,7 @@ Chaque fonctionnalité du tableau ci-dessus est un cas d'utilisation. Des relati
 ## Structure du dépôt
 
 ```
-nexo-bank/
-├── README.md
+NexoBank/
 ├── docs/
 |   ├── images/
 │   │   ├── mcd.png
@@ -119,7 +118,19 @@ nexo-bank/
 ├── sql/
 │   ├── nexobank.sql
 │   └── donnees_test.sql
-└── src/                         code Java (à venir)
+├──  src/                        
+│   ├── app/
+│   │   └── Main
+│   ├── exception/
+│   │   ├── MontantInvalideException
+│   │   └── SoldeInsuffisantException
+│   ├── model/
+│   │   ├── Client
+│   │   ├── TypeOperation
+│   │   └── TypePiece
+
+├── README.md
+
 ```
 
 ## Méthode de travail
